@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Real-Time Chess — Render & LAN</title>
+  <style>
+    :root {
+      --bg: #07080c;
+      --panel: rgba(18, 20, 28, 0.85);
+      --border: rgba(255, 255, 255, 0.12);
+      --accent: #ef4444;
+      --accent-soft: rgba(239, 68, 68, 0.18);
+      --light-sq: #d8dee9;
+      --dark-sq: #2b3140;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --ok: #22c55e;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: Inter, system-ui, sans-serif; }
+    body {
+      min-height: 100vh;
+      background: radial-gradient(circle at 15% 15%, rgba(239,68,68,0.16), transparent 45%), var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px;
+      gap: 16px;
+    }
+    .topbar {
+      width: min(1080px, 100%);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 14px 18px;
+      border-radius: 16px;
+      background: var(--panel);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: 0.4px; }
+    .badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      background: var(--accent-soft);
+      border: 1px solid rgba(239,68,68,0.4);
+      color: #fca5a5;
+    }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    input, button {
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      padding: 9px 14px;
+      font-size: 14px;
+      color: var(--text);
+      background: rgba(255,255,255,0.06);
+    }
+    button { cursor: pointer; font-weight: 600; transition: 0.15s ease; }
+    button:hover:not(:disabled) { transform: translateY(-1px); border-color: rgba(255,255,255,0.28); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-start { background: linear-gradient(135deg, #ef4444, #b91c1c); border: none; }
+    .layout {
+      width: min(1080px, 100%);
+      display: grid;
+      grid-template-columns: 240px minmax(300px, 560px) 240px;
+      gap: 16px;
+      align-items: start;
+      justify-content: center;
+    }
+    @media (max-width: 980px) {
+      .layout { grid-template-columns: 1fr; }
+    }
+    .slot {
+      padding: 16px;
+      border-radius: 16px;
+      background: var(--panel);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .slot.active { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(239,68,68,0.35); }
+    .slot-title { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.8px; }
+    .slot-name { font-size: 16px; font-weight: 700; }
+    .status-dot { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #6b7280; }
+    .dot.on { background: var(--ok); }
+    .board-wrap {
+      aspect-ratio: 1 / 1;
+      width: 100%;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 2px solid rgba(255,255,255,0.16);
+      box-shadow: 0 24px 60px rgba(0,0,0,0.65);
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      grid-template-rows: repeat(8, 1fr);
+    }
+    .sq {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      cursor: pointer;
+    }
+    .sq.light { background: var(--light-sq); }
+    .sq.dark { background: var(--dark-sq); }
+    .sq.last { box-shadow: inset 0 0 0 3px rgba(250, 204, 21, 0.72); }
+    .sq.selected { box-shadow: inset 0 0 0 4px #ef4444; }
+    .sq.check { background: #dc2626 !important; }
+    .sq.hint::after {
+      content: "";
+      width: 28%;
+      height: 28%;
+      border-radius: 50%;
+      background: rgba(16, 185, 129, 0.78);
+    }
+    .sq.hint.cap::after {
+      width: 84%;
+      height: 84%;
+      background: transparent;
+      border: 4px solid rgba(239, 68, 68, 0.9);
+    }
+    .coord {
+      position: absolute;
+      font-size: 10px;
+      font-weight: 700;
+      opacity: 0.65;
+      color: #111827;
+    }
+    .sq.dark .coord { color: #e5e7eb; }
+    .coord.file { right: 4px; bottom: 2px; }
+    .coord.rank { left: 4px; top: 2px; }
+    .history {
+      max-height: 260px;
+      overflow-y: auto;
+      font-size: 13px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .history div { padding: 4px 8px; border-radius: 6px; background: rgba(255,255,255,0.05); }
+    .banner {
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid var(--border);
+      font-size: 14px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+        <path d="M7 20h10M9 17l1-7-2-2 1-4h6l1 4-2 2 1 7" stroke="#ef4444" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span>REAL-TIME CHESS</span>
+      <span class="badge" id="roleBadge">Ulanmoqda...</span>
+    </div>
+    <div class="controls">
+      <input id="nameInput" placeholder="Ismingiz..." />
+      <button id="joinBtn">Kirish</button>
+      <button id="startBtn" class="btn-start" disabled>O‘yinni boshlash</button>
+      <button id="restartBtn" disabled>Qayta boshlash</button>
+    </div>
+  </div>
+
+  <div class="layout">
+    <div class="slot" id="slotW">
+      <div class="slot-title">1-tomon • Oq (Host)</div>
+      <div class="slot-name" id="nameW">Bo‘sh</div>
+      <div class="status-dot"><span class="dot" id="dotW"></span><span id="stateW">Kutilmoqda</span></div>
+    </div>
+
+    <div style="display:flex; flex-direction:column; gap:10px;">
+      <div class="banner" id="statusBanner">2-o‘yinchi kirishini kuting, keyin “O‘yinni boshlash”ni bosing.</div>
+      <div class="board-wrap" id="board"></div>
+    </div>
+
+    <div class="slot" id="slotB">
+      <div class="slot-title">2-tomon • Qora</div>
+      <div class="slot-name" id="nameB">Bo‘sh</div>
+      <div class="status-dot"><span class="dot" id="dotB"></span><span id="stateB">Kutilmoqda</span></div>
+      <div class="slot-title" style="margin-top:8px;">Yurishlar</div>
+      <div class="history" id="history"></div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+    const FILES = ["a", "b", "c", "d", "e", "f", "g", "h"];
+
+    function pieceSVG(piece) {
+      if (!piece) return "";
+      const fill = piece.color === "w" ? "#f8fafc" : "#111827";
+      const stroke = piece.color === "w" ? "#0f172a" : "#e2e8f0";
+      const paths = {
+        p: `<circle cx="32" cy="20" r="8"/><path d="M22 48c2-9 6-14 10-16 4 2 8 7 10 16H22z"/><rect x="16" y="48" width="32" height="6" rx="2"/>`,
+        r: `<path d="M18 16h6v5h5v-5h6v5h5v-5h6v10l-4 4v18H22V30l-4-4V16z"/><rect x="16" y="48" width="32" height="6" rx="2"/>`,
+        n: `<path d="M20 48c1-11 4-19 13-25l-5-4 8-5 9 8c4 4 5 11 3 19l-2 7H20z"/><circle cx="36" cy="22" r="2" fill="${stroke}"/><rect x="16" y="48" width="32" height="6" rx="2"/>`,
+        b: `<path d="M32 12c6 6 10 13 10 20 0 6-4 11-8 15h-4c-4-4-8-9-8-15 0-7 4-14 10-20z"/><path d="M26 28h12M32 22v12"/><rect x="16" y="48" width="32" height="6" rx="2"/>`,
+        q: `<path d="M14 22l9 13 9-19 9 19 9-13-4 26H18l-4-26z"/><circle cx="14" cy="19" r="3"/><circle cx="32" cy="13" r="3"/><circle cx="50" cy="19" r="3"/><rect x="16" y="48" width="32" height="6" rx="2"/>`,
+        k: `<path d="M32 11v10M27 16h10"/><path d="M18 48l-2-18c0-5 5-9 12-9h8c7 0 12 4 12 9l-2 18H18z"/><rect x="16" y="48" width="32" height="6" rx="2"/>`,
+      };
+      return `<svg viewBox="0 0 64 64" width="84%" height="84%" style="filter:drop-shadow(0 3px 4px rgba(0,0,0,0.45))">
+        <g fill="${fill}" stroke="${stroke}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
+          ${paths[piece.type] || ""}
+        </g>
+      </svg>`;
+    }
+
+    let myColor = null;
+    let mySocketId = null;
+    let state = null;
+    let selected = null;
+    let legalMoves = [];
+
+    const nameInput = document.getElementById("nameInput");
+    const joinBtn = document.getElementById("joinBtn");
+    const startBtn = document.getElementById("startBtn");
+    const restartBtn = document.getElementById("restartBtn");
+
+    function joinNow() {
+      socket.emit("join_game", { name: nameInput.value });
+      joinBtn.disabled = true;
+      nameInput.disabled = true;
+    }
+
+    joinBtn.addEventListener("click", joinNow);
+    startBtn.addEventListener("click", () => socket.emit("start_game"));
+    restartBtn.addEventListener("click", () => socket.emit("restart_game"));
+
+    socket.on("connect", () => {
+      joinNow();
+    });
+
+    socket.on("assigned", ({ color, socketId }) => {
+      myColor = color;
+      mySocketId = socketId;
+      const badge = document.getElementById("roleBadge");
+      badge.textContent =
+        color === "w" ? "Siz: 1-O‘yinchi (Oq)" :
+        color === "b" ? "Siz: 2-O‘yinchi (Qora)" : "Tomoshabin";
+    });
+
+    socket.on("legal_moves", ({ r, c, moves }) => {
+      selected = { r, c };
+      legalMoves = moves;
+      renderBoard();
+    });
+
+    socket.on("game_state", (nextState) => {
+      state = nextState;
+      selected = null;
+      legalMoves = [];
+      renderUI();
+      renderBoard();
+    });
+
+    function renderUI() {
+      if (!state) return;
+      const isHost = mySocketId && mySocketId === state.hostSocketId;
+      const bothReady = Boolean(state.players.w && state.players.b);
+
+      startBtn.disabled = !(isHost && bothReady && state.status !== "playing");
+      restartBtn.disabled = !(isHost && bothReady);
+
+      document.getElementById("nameW").textContent = state.players.w?.name || "Bo‘sh";
+      document.getElementById("dotW").className = "dot" + (state.players.w ? " on" : "");
+      document.getElementById("stateW").textContent = state.players.w ? "Ulangan" : "Kutilmoqda";
+      document.getElementById("slotW").classList.toggle("active", state.turn === "w" && state.status === "playing");
+
+      document.getElementById("nameB").textContent = state.players.b?.name || "Bo‘sh";
+      document.getElementById("dotB").className = "dot" + (state.players.b ? " on" : "");
+      document.getElementById("stateB").textContent = state.players.b ? "Ulangan" : "Kutilmoqda";
+      document.getElementById("slotB").classList.toggle("active", state.turn === "b" && state.status === "playing");
+
+      const banner = document.getElementById("statusBanner");
+      if (state.status === "waiting") {
+        banner.textContent = bothReady
+          ? "Ikkala o‘yinchi tayyor! Host “O‘yinni boshlash” tugmasini bossin."
+          : "2-o‘yinchi kirishini kuting (shu Wi-Fi yoki Render link orqali).";
+      } else if (state.status === "playing") {
+        banner.textContent = state.turn === "w" ? "Navbat: Oq (1-o‘yinchi)" : "Navbat: Qora (2-o‘yinchi)";
+      } else {
+        banner.textContent = state.winner === "draw"
+          ? `Durang — ${state.reason}`
+          : `G‘olib: ${state.winner === "w" ? "Oq" : "Qora"} (${state.reason})`;
+      }
+
+      const histEl = document.getElementById("history");
+      histEl.innerHTML = state.history
+        .map((h, i) => `<div>${i + 1}. ${h.color === "w" ? "Oq" : "Qora"}: <b>${h.notation}</b></div>`)
+        .join("");
+      histEl.scrollTop = histEl.scrollHeight;
+    }
+
+    function renderBoard() {
+      const boardEl = document.getElementById("board");
+      if (!state) return;
+      boardEl.innerHTML = "";
+      const flip = myColor === "b";
+
+      for (let vr = 0; vr < 8; vr++) {
+        for (let vc = 0; vc < 8; vc++) {
+          const r = flip ? 7 - vr : vr;
+          const c = flip ? 7 - vc : vc;
+          const piece = state.board[r][c];
+
+          const sq = document.createElement("div");
+          sq.className = "sq " + ((r + c) % 2 === 0 ? "light" : "dark");
+
+          if (state.lastMove &&
+              ((state.lastMove.fromR === r && state.lastMove.fromC === c) ||
+               (state.lastMove.toR === r && state.lastMove.toC === c))) {
+            sq.classList.add("last");
+          }
+          if (selected && selected.r === r && selected.c === c) {
+            sq.classList.add("selected");
+          }
+          if (piece && piece.type === "k" && state.inCheck?.[piece.color]) {
+            sq.classList.add("check");
+          }
+
+          const hint = legalMoves.find((m) => m.toR === r && m.toC === c);
+          if (hint) {
+            sq.classList.add("hint");
+            if (hint.capture) sq.classList.add("cap");
+          }
+
+          if (vr === 7) {
+            const f = document.createElement("span");
+            f.className = "coord file";
+            f.textContent = FILES[c];
+            sq.appendChild(f);
+          }
+          if (vc === 0) {
+            const rk = document.createElement("span");
+            rk.className = "coord rank";
+            rk.textContent = 8 - r;
+            sq.appendChild(rk);
+          }
+
+          sq.innerHTML += pieceSVG(piece);
+
+          sq.addEventListener("click", () => {
+            if (state.status !== "playing") return;
+            if (myColor !== state.turn) return;
+
+            if (selected && hint) {
+              let promotion = "q";
+              const moving = state.board[selected.r][selected.c];
+              if (moving?.type === "p" && (r === 0 || r === 7)) {
+                const choice = (prompt("Almashing (q, r, b, n):", "q") || "q").toLowerCase();
+                if (["q", "r", "b", "n"].includes(choice)) promotion = choice;
+              }
+              socket.emit("make_move", {
+                fromR: selected.r,
+                fromC: selected.c,
+                toR: r,
+                toC: c,
+                promotion,
+              });
+              return;
+            }
+
+            if (piece && piece.color === myColor) {
+              socket.emit("request_legal_moves", { r, c });
+            } else {
+              selected = null;
+              legalMoves = [];
+              renderBoard();
+            }
+          });
+
+          boardEl.appendChild(sq);
+        }
+      }
+    }
+  </script>
+</body>
+</html>
